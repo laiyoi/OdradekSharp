@@ -196,45 +196,115 @@ public static class X64StateAnimAnalyzer
 
         foreach (var ch in pe.GetFunctionChunks(funcRva))
         {
-            var edxVal = -1;
+            var edxCandidates = new HashSet<int>();
+            var regImm = new Dictionary<Register, int>();
+            var vslotRegs = new HashSet<Register>();
+            var sawCondJumpSinceCall = false;
 
             foreach (var instr in DecodeChunk(pe, ch))
             {
-                // Track edx immediate value within the current basic-block run
+                // Track `mov rX, [rY + vslot]` (MSVC hoists vtable slot load before conditional edx load + `call rX`)
                 if (instr.Mnemonic == Mnemonic.Mov &&
                     instr.Op0Kind == OpKind.Register &&
-                    instr.Op0Register is Register.EDX or Register.RDX)
+                    instr.Op1Kind == OpKind.Memory &&
+                    instr.MemoryBase != Register.None &&
+                    instr.MemoryIndex == Register.None &&
+                    unchecked((long)instr.MemoryDisplacement64) == vslot)
                 {
-                    if (IsImmediate(instr.Op1Kind))
+                    vslotRegs.Add(instr.Op0Register);
+                    continue;
+                }
+
+                // Track conditional jumps so `mov edx, A; jcc +5; mov edx, B; call r9` captures BOTH A and B
+                if (instr.FlowControl == FlowControl.ConditionalBranch)
+                {
+                    sawCondJumpSinceCall = true;
+                    continue;
+                }
+
+                // Track immediate loads into any 32/64-bit GP register (for `cmov* edx, rX` and `mov edx, imm`)
+                if (instr.Mnemonic == Mnemonic.Mov &&
+                    instr.Op0Kind == OpKind.Register &&
+                    IsImmediate(instr.Op1Kind))
+                {
+                    var v = instr.GetImmediate(1);
+                    var reg = instr.Op0Register;
+                    vslotRegs.Remove(reg);
+                    if (v < (ulong)maxAnimIndex)
                     {
-                        var v = instr.GetImmediate(1);
-                        edxVal = v < (ulong)maxAnimIndex ? (int)v : -1;
+                        regImm[reg] = (int)v;
+                        if (reg is Register.EDX or Register.RDX)
+                        {
+                            if (!sawCondJumpSinceCall) edxCandidates.Clear();
+                            edxCandidates.Add((int)v);
+                        }
                     }
                     else
                     {
-                        edxVal = -1;
+                        regImm.Remove(reg);
+                        if (reg is Register.EDX or Register.RDX && !sawCondJumpSinceCall)
+                            edxCandidates.Clear();
                     }
                 }
                 else if (instr.Mnemonic == Mnemonic.Xor &&
                          instr.Op0Kind == OpKind.Register &&
                          instr.Op1Kind == OpKind.Register &&
-                         instr.Op0Register == instr.Op1Register &&
-                         instr.Op0Register is Register.EDX or Register.RDX)
+                         instr.Op0Register == instr.Op1Register)
                 {
-                    edxVal = 0;
+                    var reg = instr.Op0Register;
+                    vslotRegs.Remove(reg);
+                    regImm[reg] = 0;
+                    if (reg is Register.EDX or Register.RDX)
+                    {
+                        if (!sawCondJumpSinceCall) edxCandidates.Clear();
+                        edxCandidates.Add(0);
+                    }
+                }
+                else if (IsCmov(instr.Mnemonic) &&
+                         instr.Op0Kind == OpKind.Register &&
+                         instr.Op0Register is Register.EDX or Register.RDX &&
+                         instr.Op1Kind == OpKind.Register)
+                {
+                    if (regImm.TryGetValue(instr.Op1Register, out var rv))
+                        edxCandidates.Add(rv);
+                }
+                else if (instr.Mnemonic == Mnemonic.Mov &&
+                         instr.Op0Kind == OpKind.Register &&
+                         instr.Op0Register is Register.EDX or Register.RDX &&
+                         instr.Op1Kind == OpKind.Register)
+                {
+                    if (regImm.TryGetValue(instr.Op1Register, out var rv))
+                    {
+                        if (!sawCondJumpSinceCall) edxCandidates.Clear();
+                        edxCandidates.Add(rv);
+                    }
+                    else if (!sawCondJumpSinceCall)
+                    {
+                        edxCandidates.Clear();
+                    }
                 }
                 else if (instr.Mnemonic is Mnemonic.Call or Mnemonic.Jmp)
                 {
-                    // 1. Virtual call/jmp: call [reg + vslot] / jmp [reg + vslot]
-                    if (instr.Op0Kind == OpKind.Memory &&
+                    var isDirectVslotMem =
+                        instr.Op0Kind == OpKind.Memory &&
                         instr.MemoryBase != Register.None &&
                         instr.MemoryIndex == Register.None &&
-                        unchecked((long)instr.MemoryDisplacement64) == vslot)
+                        unchecked((long)instr.MemoryDisplacement64) == vslot;
+                    var isHoistedVslotReg =
+                        instr.Op0Kind == OpKind.Register &&
+                        vslotRegs.Contains(instr.Op0Register);
+
+                    if (isDirectVslotMem || isHoistedVslotReg)
                     {
-                        if (edxVal >= 0) played.Add(edxVal);
-                        else dynamicCalls++;
+                        if (edxCandidates.Count > 0)
+                        {
+                            foreach (var c in edxCandidates) played.Add(c);
+                        }
+                        else
+                        {
+                            dynamicCalls++;
+                        }
                     }
-                    // 2. Direct local helper call/jmp
                     else if (depth < maxHelperDepth &&
                              instr.Op0Kind is OpKind.NearBranch64 or OpKind.NearBranch32)
                     {
@@ -246,9 +316,13 @@ public static class X64StateAnimAnalyzer
                         }
                     }
 
-                    // A call clobbers volatile edx
                     if (instr.Mnemonic == Mnemonic.Call)
-                        edxVal = -1;
+                    {
+                        edxCandidates.Clear();
+                        regImm.Clear();
+                        vslotRegs.Clear();
+                        sawCondJumpSinceCall = false;
+                    }
                 }
                 else if (instr.Mnemonic == Mnemonic.Cmp &&
                          instr.Op0Kind == OpKind.Memory &&
@@ -257,19 +331,24 @@ public static class X64StateAnimAnalyzer
                          unchecked((long)instr.MemoryDisplacement64) == curOffset &&
                          IsImmediate(instr.Op1Kind))
                 {
-                    // 3. cmp dword ptr [reg + curOffset], imm
                     var v = instr.GetImmediate(1);
                     if (v < (ulong)maxAnimIndex)
                         checkedSet.Add((int)v);
                 }
                 else if (instr.Mnemonic == Mnemonic.Ret)
                 {
-                    edxVal = -1;
+                    edxCandidates.Clear();
+                    regImm.Clear();
+                    vslotRegs.Clear();
+                    sawCondJumpSinceCall = false;
                 }
-                else if (instr.OpCount > 0 && instr.Op0Kind == OpKind.Register &&
-                         instr.Op0Register is Register.EDX or Register.RDX or Register.DX or Register.DL)
+                else if (instr.OpCount > 0 && instr.Op0Kind == OpKind.Register)
                 {
-                    edxVal = -1;
+                    var reg = instr.Op0Register;
+                    vslotRegs.Remove(reg);
+                    regImm.Remove(reg);
+                    if (reg is Register.EDX or Register.RDX or Register.DX or Register.DL && !sawCondJumpSinceCall)
+                        edxCandidates.Clear();
                 }
             }
         }
@@ -307,6 +386,12 @@ public static class X64StateAnimAnalyzer
         OpKind.Immediate8 or OpKind.Immediate8_2nd or OpKind.Immediate16 or
         OpKind.Immediate32 or OpKind.Immediate64 or OpKind.Immediate8to16 or
         OpKind.Immediate8to32 or OpKind.Immediate8to64 or OpKind.Immediate32to64;
+
+    private static bool IsCmov(Mnemonic m) => m is
+        Mnemonic.Cmova or Mnemonic.Cmovae or Mnemonic.Cmovb or Mnemonic.Cmovbe or
+        Mnemonic.Cmove or Mnemonic.Cmovg or Mnemonic.Cmovge or Mnemonic.Cmovl or
+        Mnemonic.Cmovle or Mnemonic.Cmovne or Mnemonic.Cmovno or Mnemonic.Cmovnp or
+        Mnemonic.Cmovns or Mnemonic.Cmovo or Mnemonic.Cmovp or Mnemonic.Cmovs;
 
     private static string ExtractShortStateName(string displayName, string prefix)
     {
