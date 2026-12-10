@@ -43,8 +43,9 @@ public static class Program
                   odradeksharp anims       <gameDir> <group>:<index> [--json] [--out F]
                   odradeksharp exe-rtti    <gameDir> <pattern> [--limit N]
                   odradeksharp exe-states  <gameDir> <statePrefix> [--vslot 0x68] [--cur-offset 0x9c] [--anim-comp G:I] [--json] [--out F]
-                  odradeksharp odradek-map <gameDir> [--out F.json] [--md F.md]
-                  odradeksharp rtti        [--types <types.json>]       load types.json and print statistics
+                  odradeksharp odradek-map   <gameDir> [--out F.json] [--md F.md]
+                  odradeksharp export-bundle <gameDir> --out <dir> [--vgmstream <vgmstream-cli.exe>]
+                  odradeksharp rtti          [--types <types.json>]     load types.json and print statistics
 
                 --all       include derived types when matching (default: true)
                 --subgroups read child groups while reading a group (default: true)
@@ -72,6 +73,7 @@ public static class Program
             case "exe-rtti": return ExeRtti(rest);
             case "exe-states": return ExeStates(rest);
             case "odradek-map": return OdradekMap(rest);
+            case "export-bundle": return ExportBundle(rest);
             default:
                 Console.Error.WriteLine($"unknown command: {cmd}");
                 return 2;
@@ -497,6 +499,18 @@ public static class Program
         if (Opt(a, "--md") is null && Opt(a, "--out") is null)
             Console.WriteLine(md);
 
+        return 0;
+    }
+
+    private static int ExportBundle(string[] a)
+    {
+        if (a.Length < 1) throw new ArgumentException("usage: export-bundle <gameDir> --out <dir> [--vgmstream <vgmstream-cli.exe>]");
+        var gameDir = a[0];
+        var outDir = Opt(a, "--out") ?? throw new ArgumentException("--out <dir> is required");
+        var vgm = Opt(a, "--vgmstream");
+        var exePath = ResolveExePath(gameDir);
+        using var game = OpenGame(a, out _);
+        OdradekBundleExporter.ExportBundle(game, exePath, outDir, vgm, Console.WriteLine);
         return 0;
     }
 
