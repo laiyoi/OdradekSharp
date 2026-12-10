@@ -59,8 +59,15 @@ odradeksharp group   <gameDir> <groupId>                    group metadata (span
 odradeksharp trace   <gameDir> <group>:<index>              per-object stream offsets
 odradeksharp hex     <gameDir> <file> <offset> <length>     raw bytes
 odradeksharp rtti    <gameDir>                              type-factory statistics
-odradeksharp dump    <gameDir> <Type> --out <dir> [--exact] [--no-subgroups] [--threads N] [--limit N]
+odradeksharp dump        <gameDir> <Type> --out <dir> [--exact] [--no-subgroups] [--threads N] [--limit N]
+odradeksharp refs        <gameDir> <group>:<index> [--parents] [--groups g1,g2]
+odradeksharp anims       <gameDir> <group>:<index> [--json] [--out F]
+odradeksharp exe-rtti    <gameDir> <pattern> [--limit N]
+odradeksharp exe-states  <gameDir> <statePrefix> [--vslot 0x68] [--cur-offset 0x9c] [--anim-comp G:I] [--json] [--out F]
+odradeksharp odradek-map <gameDir> [--out F.json] [--md F.md]
 ```
+
+See [TOOLS.md](TOOLS.md) for detailed usage of the reverse-reference scanner, animation inspector, and `DS2.exe` (`PEReader` + `Iced`) state-machine analyzer.
 
 Example — export every `WwiseWemResource` as JSON:
 
@@ -189,8 +196,15 @@ odradeksharp group   <游戏目录> <组号>                       组的元数�
 odradeksharp trace   <游戏目录> <组>:<下标>                   逐对象的流内偏移
 odradeksharp hex     <游戏目录> <文件> <偏移> <长度>           原始字节
 odradeksharp rtti    <游戏目录>                              类型工厂统计
-odradeksharp dump    <游戏目录> <类型> --out <目录> [--exact] [--no-subgroups] [--threads N] [--limit N]
+odradeksharp dump        <游戏目录> <类型> --out <目录> [--exact] [--no-subgroups] [--threads N] [--limit N]
+odradeksharp refs        <游戏目录> <组>:<下标> [--parents] [--groups g1,g2]
+odradeksharp anims       <游戏目录> <组>:<下标> [--json] [--out 文件]
+odradeksharp exe-rtti    <游戏目录> <类名子串> [--limit N]
+odradeksharp exe-states  <游戏目录> <状态前缀> [--vslot 0x68] [--cur-offset 0x9c] [--anim-comp 组:下标] [--json] [--out 文件]
+odradeksharp odradek-map <游戏目录> [--out 文件.json] [--md 文件.md]
 ```
+
+关于反向引用扫描、动画事件解析与 `DS2.exe`（基于 `PEReader` + `Iced`）状态机下标提取的详细用法，见 [TOOLS.md](TOOLS.md)。
 
 例：导出全部 `WwiseWemResource`：
 
